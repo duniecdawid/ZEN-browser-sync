@@ -21,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private var firstRunWindow: FirstRunWindow?
     private var restoreWindow: RestoreWindow?
+    private var linkServer: LinkServer?
+    private var linkServerWindow: LinkServerWindow?
+    private var linkServerSubmenuItem: NSMenuItem!
+    private var linkServerStatusItem: NSMenuItem!
+    private var linkServerEnableItem: NSMenuItem!
+    private var linkServerPortItem: NSMenuItem!
 
     // MARK: - Lifecycle
 
@@ -33,11 +39,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupWorkspaceObservers()
         LaunchAgent.registerLoginItem()
 
+        let serverCfg = SyncEngine.readConfig()
+        if serverCfg.serverEnabled {
+            startLinkServer(port: serverCfg.serverPort, persistToggleOnFailure: true)
+        }
+        refreshLinkServerMenu()
+
         if SyncEngine.isZenRunning() {
             state = .zenRunning
         } else {
             checkFirstRun()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        linkServer?.stop()
     }
 
     // MARK: - Status Bar
@@ -75,6 +91,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
+        linkServerSubmenuItem = NSMenuItem(title: "Link Server", action: nil, keyEquivalent: "")
+        let linkServerSubmenu = NSMenu(title: "Link Server")
+
+        linkServerStatusItem = NSMenuItem(title: "Disabled", action: nil, keyEquivalent: "")
+        linkServerStatusItem.isEnabled = false
+        linkServerSubmenu.addItem(linkServerStatusItem)
+
+        linkServerSubmenu.addItem(NSMenuItem.separator())
+
+        linkServerEnableItem = NSMenuItem(title: "Enable Link Server",
+                                           action: #selector(toggleLinkServer),
+                                           keyEquivalent: "")
+        linkServerSubmenu.addItem(linkServerEnableItem)
+
+        linkServerPortItem = NSMenuItem(title: "Change Port\u{2026}",
+                                         action: #selector(changeLinkServerPort),
+                                         keyEquivalent: "")
+        linkServerSubmenu.addItem(linkServerPortItem)
+
+        linkServerSubmenuItem.submenu = linkServerSubmenu
+        menu.addItem(linkServerSubmenuItem)
+
+        menu.addItem(NSMenuItem.separator())
+
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitClicked), keyEquivalent: "q"))
 
         statusItem.menu = menu
@@ -85,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshVersionDisplay()
+        refreshLinkServerMenu()
     }
 
     private func refreshVersionDisplay() {
@@ -300,6 +341,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quitClicked() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: - Link Server
+
+    @objc private func toggleLinkServer() {
+        var cfg = SyncEngine.readConfig()
+        if linkServer?.isRunning == true {
+            linkServer?.stop()
+            cfg.serverEnabled = false
+            SyncEngine.writeConfig(cfg)
+            refreshLinkServerMenu()
+        } else {
+            startLinkServer(port: cfg.serverPort, persistToggleOnFailure: false)
+        }
+    }
+
+    @objc private func changeLinkServerPort() {
+        let cfg = SyncEngine.readConfig()
+        let window = LinkServerWindow(currentPort: cfg.serverPort)
+        window.onSubmit = { [weak self] newPort in
+            var c = SyncEngine.readConfig()
+            c.serverPort = newPort
+            SyncEngine.writeConfig(c)
+            if self?.linkServer?.isRunning == true {
+                self?.linkServer?.stop()
+                self?.startLinkServer(port: newPort, persistToggleOnFailure: false)
+            }
+            self?.refreshLinkServerMenu()
+        }
+        linkServerWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func startLinkServer(port: Int, persistToggleOnFailure: Bool) {
+        let server = LinkServer()
+        server.onStateChange = { [weak self] in
+            DispatchQueue.main.async { self?.refreshLinkServerMenu() }
+        }
+        self.linkServer = server
+        server.start(port: port) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success:
+                    self.linkServer = server
+                    var c = SyncEngine.readConfig()
+                    c.serverEnabled = true
+                    SyncEngine.writeConfig(c)
+                    self.refreshLinkServerMenu()
+                case .failure(let err):
+                    if !persistToggleOnFailure {
+                        var c = SyncEngine.readConfig()
+                        c.serverEnabled = false
+                        SyncEngine.writeConfig(c)
+                    }
+                    self.showLinkServerError(err, port: port)
+                    self.refreshLinkServerMenu()
+                }
+            }
+        }
+    }
+
+    private func showLinkServerError(_ err: LinkServer.StartError, port: Int) {
+        let alert = NSAlert()
+        switch err {
+        case .invalidPort:
+            alert.messageText = "Invalid port"
+            alert.informativeText = "Port must be between 1024 and 65535."
+        case .portInUse(let p):
+            alert.messageText = "Port \(p) is already in use"
+            alert.informativeText = "Pick a different port via \u{201C}Change Port\u{2026}\u{201D}."
+        case .unknown(let underlying):
+            alert.messageText = "Could not start Link Server"
+            alert.informativeText = underlying.localizedDescription
+        }
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Change Port\u{2026}")
+        alert.addButton(withTitle: "Cancel")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            changeLinkServerPort()
+        }
+    }
+
+    private func refreshLinkServerMenu() {
+        guard linkServerStatusItem != nil else { return }
+        let cfg = SyncEngine.readConfig()
+        if linkServer?.isRunning == true, let port = linkServer?.currentPort {
+            let ip = LinkServer.lanIPv4() ?? "127.0.0.1"
+            linkServerStatusItem.title = "http://\(ip):\(port)"
+            linkServerEnableItem.title = "Disable Link Server"
+            linkServerEnableItem.state = .on
+        } else {
+            linkServerStatusItem.title = "Disabled"
+            linkServerEnableItem.title = "Enable Link Server"
+            linkServerEnableItem.state = .off
+        }
+        linkServerPortItem.title = "Change Port\u{2026} (current: \(cfg.serverPort))"
     }
 
     // MARK: - Notifications

@@ -3,6 +3,30 @@ import AppKit
 struct SyncConfig: Codable {
     var firstRunDone: Bool
     var currentVersionId: String?
+    var serverEnabled: Bool
+    var serverPort: Int
+    
+    enum CodingKeys: String, CodingKey {
+        case firstRunDone
+        case currentVersionId
+        case serverEnabled
+        case serverPort
+    }
+    
+    init(firstRunDone: Bool, currentVersionId: String? = nil, serverEnabled: Bool = false, serverPort: Int = 7878) {
+        self.firstRunDone = firstRunDone
+        self.currentVersionId = currentVersionId
+        self.serverEnabled = serverEnabled
+        self.serverPort = serverPort
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.firstRunDone = try container.decode(Bool.self, forKey: .firstRunDone)
+        self.currentVersionId = try container.decodeIfPresent(String.self, forKey: .currentVersionId)
+        self.serverEnabled = try container.decodeIfPresent(Bool.self, forKey: .serverEnabled) ?? false
+        self.serverPort = try container.decodeIfPresent(Int.self, forKey: .serverPort) ?? 7878
+    }
 }
 
 struct VersionEntry: Codable {

@@ -20,5 +20,7 @@
     <string>1</string>
 <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>ZenSync optionally runs a local HTTP server to let your phone or other devices on the same Wi-Fi browse your Zen Browser pinned and essential tabs.</string>
 </dict>
 </plist>

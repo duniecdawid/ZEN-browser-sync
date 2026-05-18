@@ -16,6 +16,8 @@
 		A10000010000000000000007 /* FirstRunWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000007 /* FirstRunWindow.swift */; };
 		A10000010000000000000008 /* RestoreWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000008 /* RestoreWindow.swift */; };
 		A10000010000000000000009 /* LinkExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000010 /* LinkExporter.swift */; };
+		A100000100000000000000AA /* LinkServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000011 /* LinkServer.swift */; };
+		A100000100000000000000AB /* LinkServerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000012 /* LinkServerWindow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,6 +31,8 @@
 		A20000010000000000000008 /* RestoreWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreWindow.swift; sourceTree = "<group>"; };
 		A20000010000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000010000000000000010 /* LinkExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkExporter.swift; sourceTree = "<group>"; };
+		A20000010000000000000011 /* LinkServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkServer.swift; sourceTree = "<group>"; };
+		A20000010000000000000012 /* LinkServerWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkServerWindow.swift; sourceTree = "<group>"; };
 		A30000010000000000000001 /* ZenSync.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZenSync.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -63,6 +67,8 @@
 				A20000010000000000000007 /* FirstRunWindow.swift */,
 				A20000010000000000000008 /* RestoreWindow.swift */,
 				A20000010000000000000010 /* LinkExporter.swift */,
+				A20000010000000000000011 /* LinkServer.swift */,
+				A20000010000000000000012 /* LinkServerWindow.swift */,
 				A20000010000000000000009 /* Info.plist */,
 			);
 			path = ZenSync;
@@ -127,17 +133,19 @@
 		A70000010000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (
-				A10000010000000000000001 /* main.swift in Sources */,
-				A10000010000000000000002 /* AppDelegate.swift in Sources */,
-				A10000010000000000000003 /* SyncEngine.swift in Sources */,
-				A10000010000000000000004 /* BackupManager.swift in Sources */,
-				A10000010000000000000005 /* Logger.swift in Sources */,
-				A10000010000000000000006 /* LaunchAgent.swift in Sources */,
-				A10000010000000000000007 /* FirstRunWindow.swift in Sources */,
-				A10000010000000000000008 /* RestoreWindow.swift in Sources */,
-				A10000010000000000000009 /* LinkExporter.swift in Sources */,
-			);
+		files = (
+			A10000010000000000000001 /* main.swift in Sources */,
+			A10000010000000000000002 /* AppDelegate.swift in Sources */,
+			A10000010000000000000003 /* SyncEngine.swift in Sources */,
+			A10000010000000000000004 /* BackupManager.swift in Sources */,
+			A10000010000000000000005 /* Logger.swift in Sources */,
+			A10000010000000000000006 /* LaunchAgent.swift in Sources */,
+			A10000010000000000000007 /* FirstRunWindow.swift in Sources */,
+			A10000010000000000000008 /* RestoreWindow.swift in Sources */,
+			A10000010000000000000009 /* LinkExporter.swift in Sources */,
+			A100000100000000000000AA /* LinkServer.swift in Sources */,
+			A100000100000000000000AB /* LinkServerWindow.swift in Sources */,
+		);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */

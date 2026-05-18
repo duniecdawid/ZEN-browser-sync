@@ -72,7 +72,7 @@ final class LinkServerWindow: NSWindow {
             onSubmit?(value)
             close()
         } else {
-            window?.makeFirstResponder(portField)
+            makeFirstResponder(portField)
         }
     }
 

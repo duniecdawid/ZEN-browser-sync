@@ -139,14 +139,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         if let remote = SyncEngine.latestICloudVersion() {
+            // Always show provenance (when/from where it was pushed) so a stale snapshot
+            // can never masquerade as "up to date".
+            let provenance = Self.provenanceText(for: remote)
             if remote.id != localId {
-                iCloudVersionItem.title = "iCloud: v\(remote.id) \u{2191} newer"
+                iCloudVersionItem.title = "iCloud: v\(remote.id) \u{2191} newer \u{00B7} \(provenance)"
             } else {
-                iCloudVersionItem.title = "iCloud: up to date"
+                iCloudVersionItem.title = "iCloud: v\(remote.id) \u{00B7} \(provenance)"
             }
         } else {
             iCloudVersionItem.title = "iCloud: no data"
         }
+    }
+
+    private static func provenanceText(for entry: VersionEntry) -> String {
+        if let date = ISO8601DateFormatter().date(from: entry.timestamp) {
+            let rel = RelativeDateTimeFormatter()
+            rel.unitsStyle = .abbreviated
+            return "pushed \(rel.localizedString(for: date, relativeTo: Date())) from \(entry.machineId)"
+        }
+        return "from \(entry.machineId)"
     }
 
     private func updateStatusDisplay() {
@@ -288,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                     } else {
                         state = .error
-                        sendNotification(title: "ZenSync", body: "Pull failed")
+                        sendNotification(title: "ZenSync", body: SyncEngine.lastError ?? "Pull failed")
                     }
                 }
             }

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 struct SyncConfig: Codable {
     var firstRunDone: Bool
@@ -33,6 +34,11 @@ struct VersionEntry: Codable {
     let id: String          // "2026-03-19-001"
     let timestamp: String   // ISO 8601
     let machineId: String
+    // Payload fingerprint of zen-sessions.jsonlz4 at push time. Optional for backward
+    // compatibility: manifests written before this fix decode with these as nil, and the
+    // pull falls back to a best-effort (download-only) check in that case.
+    var sessionSize: Int? = nil
+    var sessionHash: String? = nil
 }
 
 struct VersionManifest: Codable {
@@ -42,6 +48,9 @@ struct VersionManifest: Codable {
 
 final class SyncEngine {
     static let zenBundleID = "app.zen-browser.zen"
+
+    /// Human-readable reason for the most recent sync failure, surfaced in notifications.
+    static var lastError: String?
 
     static let iCloudFolder: URL = {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -64,7 +73,6 @@ final class SyncEngine {
         let zenDir = home.appendingPathComponent("Library/Application Support/zen")
         let profilesDir = zenDir.appendingPathComponent("Profiles")
 
-        // Scan for all profiles matching Default (release) pattern
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: profilesDir,
             includingPropertiesForKeys: [.contentModificationDateKey]
@@ -72,34 +80,66 @@ final class SyncEngine {
             Logger.shared.log("Zen Profiles directory not found", level: .error)
             return nil
         }
-        let matches = contents.filter {
-            $0.lastPathComponent.contains(".Default (release)")
+
+        // Candidate set: the profiles Zen actually launches per install (from installs.ini),
+        // falling back to any folder matching the ".Default (release)" naming convention.
+        let installDefaults = installsDefaultProfiles(zenDir: zenDir)
+        var candidates = installDefaults.isEmpty
+            ? []
+            : contents.filter { installDefaults.contains($0.lastPathComponent) }
+        if candidates.isEmpty {
+            candidates = contents.filter { $0.lastPathComponent.contains(".Default (release)") }
         }
 
-        if matches.isEmpty {
-            Logger.shared.log("No Default (release) profile found", level: .error)
+        if candidates.isEmpty {
+            Logger.shared.log("No Zen profile candidates found", level: .error)
             return nil
         }
-
-        // If only one match, use it
-        if matches.count == 1 {
-            Logger.shared.log("Resolved profile: \(matches[0].lastPathComponent)")
-            return matches[0]
+        if candidates.count == 1 {
+            Logger.shared.log("Resolved profile: \(candidates[0].lastPathComponent)")
+            return candidates[0]
         }
 
-        // Multiple matches: pick the most recently modified (the one Zen is actually using)
-        let best = matches.max { a, b in
-            let aDate = (try? a.appendingPathComponent("prefs.js")
-                .resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            let bDate = (try? b.appendingPathComponent("prefs.js")
-                .resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            return aDate < bDate
-        }
+        // Multiple candidates: pick the genuinely-live one by the most recent NEVER-SYNCED
+        // browsing artifact. rsync excludes cookies/places/favicons, so their mtimes reflect
+        // real browsing — unlike prefs.js, which sync itself rewrites (making it a circular,
+        // unreliable signal that could flip to a dead profile).
+        let best = candidates.max { profileLiveness($0) < profileLiveness($1) }
         if let best = best {
-            Logger.shared.log("Resolved profile (most recent): \(best.lastPathComponent)")
+            Logger.shared.log("Resolved profile (live activity): \(best.lastPathComponent)")
             return best
         }
-        return matches.first
+        return candidates.first
+    }
+
+    /// Most recent modification time of a never-synced browsing artifact in `profile`,
+    /// preferring rsync-excluded files over prefs.js. `.distantPast` if none exist.
+    private static func profileLiveness(_ profile: URL) -> Date {
+        let livenessFiles = ["cookies.sqlite", "places.sqlite", "favicons.sqlite", "prefs.js"]
+        for name in livenessFiles {
+            let f = profile.appendingPathComponent(name)
+            if let date = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                return date
+            }
+        }
+        return .distantPast
+    }
+
+    /// Parse installs.ini for the `Default=Profiles/<name>` entries — the profile folder
+    /// Zen launches for each install. Returns the last path components (folder names).
+    private static func installsDefaultProfiles(zenDir: URL) -> Set<String> {
+        let installs = zenDir.appendingPathComponent("installs.ini")
+        guard let text = try? String(contentsOf: installs, encoding: .utf8) else { return [] }
+        var result: Set<String> = []
+        for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("Default=") else { continue }
+            let value = String(line.dropFirst("Default=".count))   // "Profiles/<name>"
+            if let name = value.split(separator: "/").last {
+                result.insert(String(name))
+            }
+        }
+        return result
     }
 
     // MARK: - rsync
@@ -183,6 +223,66 @@ final class SyncEngine {
         }
     }
 
+    // MARK: - iCloud readiness & payload fingerprint
+
+    /// SHA256 hex + byte size of `zen-sessions.jsonlz4` inside `folder`. nil if absent/unreadable.
+    static func sessionFingerprint(in folder: URL) -> (size: Int, hash: String)? {
+        let url = folder.appendingPathComponent("zen-sessions.jsonlz4")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return (data.count, hex)
+    }
+
+    /// Force every item under `iCloudFolder` to download and wait until they all report
+    /// `.current`, or `timeout` elapses. iCloud delivers tiny files (manifest.json) almost
+    /// instantly but lags on the ~9 MB zen-sessions.jsonlz4; this closes that gap before a pull.
+    /// Returns true when everything is current. Must run off the main thread (it blocks).
+    @discardableResult
+    static func ensureICloudDownloaded(timeout: TimeInterval = 120) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: iCloudFolder.path) else { return true }
+        let keys: Set<URLResourceKey> = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+        let deadline = Date().addingTimeInterval(timeout)
+
+        func realURL(_ url: URL) -> URL {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("."), name.hasSuffix(".icloud") else { return url }
+            let real = String(name.dropFirst().dropLast(".icloud".count))
+            return url.deletingLastPathComponent().appendingPathComponent(real)
+        }
+
+        func pass() -> Bool {
+            guard let en = fm.enumerator(at: iCloudFolder, includingPropertiesForKeys: Array(keys)) else { return true }
+            var ready = true
+            for case let url as URL in en {
+                let name = url.lastPathComponent
+                // Not-yet-downloaded placeholder: trigger the real item and keep waiting.
+                if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                    try? fm.startDownloadingUbiquitousItem(at: realURL(url))
+                    ready = false
+                    continue
+                }
+                let vals = try? url.resourceValues(forKeys: keys)
+                guard vals?.isUbiquitousItem == true else { continue }   // already local
+                // `.downloaded` (not `.current`) means an old local copy exists but a newer
+                // version is still coming down — exactly today's stale-payload case. A nil
+                // status (e.g. directories) is not a definite signal, so don't block on it —
+                // the fingerprint check in pullVersioned is the real guarantee.
+                if let status = vals?.ubiquitousItemDownloadingStatus, status != .current {
+                    try? fm.startDownloadingUbiquitousItem(at: url)
+                    ready = false
+                }
+            }
+            return ready
+        }
+
+        while Date() < deadline {
+            if pass() { return true }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        return pass()
+    }
+
     private static func push() -> Bool {
         guard let profile = zenProfilePath() else {
             Logger.shared.log("Cannot push: Zen profile not found", level: .error)
@@ -213,11 +313,17 @@ final class SyncEngine {
 
         var manifest = readManifest()
         let versionId = nextVersionId(manifest: manifest)
-        let entry = VersionEntry(
+        var entry = VersionEntry(
             id: versionId,
             timestamp: ISO8601DateFormatter().string(from: Date()),
             machineId: Host.current().localizedName ?? "Unknown"
         )
+        // Fingerprint the just-uploaded payload so pullers can prove the bytes they receive
+        // actually correspond to this version (defeats the manifest/payload propagation race).
+        if let fp = sessionFingerprint(in: iCloudFolder) {
+            entry.sessionSize = fp.size
+            entry.sessionHash = fp.hash
+        }
         manifest.latest = entry
         writeManifest(manifest)
 
@@ -231,6 +337,34 @@ final class SyncEngine {
     }
 
     static func pullVersioned() -> Bool {
+        lastError = nil
+        let deadline = Date().addingTimeInterval(180)
+
+        // Gate: force-download and wait until the local iCloud copy actually matches the
+        // manifest's payload fingerprint before copying anything or stamping a version.
+        // This is the core fix — never stamp a version onto bytes that don't belong to it.
+        while true {
+            ensureICloudDownloaded(timeout: 60)
+            let manifest = readManifest()
+            guard let latest = manifest.latest else { break }   // empty iCloud — nothing to verify
+
+            if let expectedHash = latest.sessionHash {
+                if let fp = sessionFingerprint(in: iCloudFolder),
+                   fp.size == latest.sessionSize, fp.hash == expectedHash {
+                    break                                       // payload matches manifest → safe
+                }
+            } else if !hasICloudStubs() {
+                break                                           // pre-fix manifest, fully downloaded → best effort
+            }
+
+            if Date() >= deadline {
+                lastError = "iCloud still syncing \(latest.id) — try again shortly"
+                Logger.shared.log("Pull aborted: iCloud payload for \(latest.id) not delivered before timeout", level: .warning)
+                return false
+            }
+            Thread.sleep(forTimeInterval: 2)
+        }
+
         guard pull() else { return false }
 
         let manifest = readManifest()

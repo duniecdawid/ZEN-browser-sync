@@ -311,6 +311,13 @@ final class SyncEngine {
     static func pushVersioned() -> Bool {
         guard push() else { return false }
 
+        // Strip regular open tabs from the iCloud copy (keep only pinned/essential) BEFORE
+        // fingerprinting, so the manifest hash matches the bytes pullers receive. Reads the local
+        // profile, never modifies it. On failure the full rsync'd file is left in place.
+        if let profile = zenProfilePath() {
+            LinkExporter.writeFilteredSessionToICloud(profileURL: profile, iCloudFolder: iCloudFolder)
+        }
+
         var manifest = readManifest()
         let versionId = nextVersionId(manifest: manifest)
         var entry = VersionEntry(

@@ -185,6 +185,90 @@ final class LinkExporter {
         return Data(bytes: destBuffer, count: decodedSize)
     }
 
+    // MARK: - LZ4 Compression
+
+    /// Inverse of `decompressJsonlz4`: wrap raw JSON `data` as a mozLz4/jsonlz4 file
+    /// (magic + little-endian uint32 uncompressed size + COMPRESSION_LZ4_RAW block).
+    /// Uses the same raw-LZ4 algorithm the decoder consumes, so Zen/Mozilla can read it back.
+    /// Returns nil on failure — the caller must never write a truncated/headerless file.
+    static func compressJsonlz4(_ data: Data) -> Data? {
+        let srcSize = data.count
+        guard srcSize > 0 else { return nil }
+
+        // LZ4 worst case can exceed the input; compression_encode_buffer returns 0 (not a bound)
+        // if the destination is too small, so size generously.
+        let dstCapacity = srcSize + (srcSize / 255) + 16
+        let dstBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: dstCapacity)
+        defer { dstBuffer.deallocate() }
+
+        let written = data.withUnsafeBytes { srcBuf -> Int in
+            guard let srcPtr = srcBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+            return compression_encode_buffer(
+                dstBuffer, dstCapacity,
+                srcPtr, srcSize,
+                nil,
+                COMPRESSION_LZ4_RAW
+            )
+        }
+
+        guard written > 0 else {
+            Logger.shared.log("LinkExporter: LZ4 compression failed", level: .warning)
+            return nil
+        }
+
+        var out = Data(mozLz4Magic)
+        var size = UInt32(srcSize).littleEndian
+        withUnsafeBytes(of: &size) { out.append(contentsOf: $0) }
+        out.append(dstBuffer, count: written)
+        return out
+    }
+
+    // MARK: - Session Filtering (pinned/essential only)
+
+    /// Decompress the session at `sourceURL`, keep only pinned/essential tabs, and return the
+    /// re-compressed mozLz4 bytes. Preserves every other top-level key and every field of retained
+    /// tabs by operating on a generic JSON object (never the lossy typed model). nil on any failure.
+    static func filteredSessionData(at sourceURL: URL) -> Data? {
+        guard let json = decompressJsonlz4(at: sourceURL) else { return nil }
+        guard var root = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+              let tabs = root["tabs"] as? [[String: Any]] else {
+            Logger.shared.log("LinkExporter: session has no top-level tabs array; skipping filter", level: .warning)
+            return nil
+        }
+
+        let kept = tabs.filter { tab in
+            (tab["pinned"] as? Bool == true) || (tab["zenEssential"] as? Bool == true)
+        }
+        root["tabs"] = kept
+
+        guard let reserialized = try? JSONSerialization.data(withJSONObject: root, options: []) else {
+            return nil
+        }
+        return compressJsonlz4(reserialized)
+    }
+
+    /// Overwrite `iCloudFolder/zen-sessions.jsonlz4` with a pinned/essential-only version derived
+    /// from the LOCAL profile (the profile file is only read, never modified). No-op returning false
+    /// on any failure, leaving the rsync'd full file in place (graceful fallback to prior behavior).
+    @discardableResult
+    static func writeFilteredSessionToICloud(profileURL: URL, iCloudFolder: URL) -> Bool {
+        let source = profileURL.appendingPathComponent("zen-sessions.jsonlz4")
+        guard FileManager.default.fileExists(atPath: source.path),
+              let filtered = filteredSessionData(at: source) else {
+            Logger.shared.log("LinkExporter: session filter skipped; full file left in iCloud", level: .warning)
+            return false
+        }
+        let dest = iCloudFolder.appendingPathComponent("zen-sessions.jsonlz4")
+        do {
+            try filtered.write(to: dest)
+            Logger.shared.log("LinkExporter: wrote pinned/essential-only session to iCloud")
+            return true
+        } catch {
+            Logger.shared.log("LinkExporter: failed writing filtered session: \(error.localizedDescription)", level: .warning)
+            return false
+        }
+    }
+
     // MARK: - Parsing
 
     static func parseZenSessions(profileURL: URL) -> ZenSessionData? {

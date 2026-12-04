@@ -7,11 +7,13 @@ final class LinkServer {
     enum StartError: Error {
         case invalidPort
         case portInUse(UInt16)
+        case invalidBindAddress(String)
         case unknown(Error)
     }
 
     private(set) var isRunning: Bool = false
     private(set) var currentPort: UInt16?
+    private(set) var bindAddress: String?
     var onStateChange: (() -> Void)?
 
     private var listener: NWListener?
@@ -19,7 +21,8 @@ final class LinkServer {
 
     // MARK: - Public
 
-    func start(port: Int, completion: @escaping (Result<Void, StartError>) -> Void) {
+    /// `bindAddress` nil (default) listens on all interfaces; e.g. "127.0.0.1" keeps it local-only.
+    func start(port: Int, bindAddress: String? = nil, completion: @escaping (Result<Void, StartError>) -> Void) {
         guard port >= 1024 && port <= 65535 else {
             completion(.failure(.invalidPort))
             return
@@ -29,7 +32,20 @@ final class LinkServer {
 
         let newListener: NWListener
         do {
-            newListener = try NWListener(using: .tcp, on: nwPort)
+            if let address = bindAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !address.isEmpty {
+                guard IPv4Address(address) != nil || IPv6Address(address) != nil else {
+                    Logger.shared.log("LinkServer: serverBindAddress \"\(address)\" is not an IP address", level: .error)
+                    completion(.failure(.invalidBindAddress(address)))
+                    return
+                }
+                let params = NWParameters.tcp
+                params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: nwPort)
+                newListener = try NWListener(using: params)
+                self.bindAddress = address
+            } else {
+                newListener = try NWListener(using: .tcp, on: nwPort)
+                self.bindAddress = nil
+            }
         } catch {
             Logger.shared.log("LinkServer: failed to create listener on port \(port): \(error)", level: .error)
             completion(.failure(.unknown(error)))
@@ -42,7 +58,7 @@ final class LinkServer {
             case .ready:
                 self.isRunning = true
                 self.currentPort = nwPort.rawValue
-                Logger.shared.log("LinkServer: ready on port \(nwPort.rawValue)")
+                Logger.shared.log("LinkServer: ready on \(self.bindAddress ?? "*"):\(nwPort.rawValue)")
                 completion(.success(()))
                 self.onStateChange?()
             case .failed(let err):

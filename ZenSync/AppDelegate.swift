@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let serverCfg = SyncEngine.readConfig()
         if serverCfg.serverEnabled {
-            startLinkServer(port: serverCfg.serverPort, persistToggleOnFailure: true)
+            startLinkServer(port: serverCfg.serverPort, bindAddress: serverCfg.serverBindAddress, persistToggleOnFailure: true)
         }
         refreshLinkServerMenu()
 
@@ -365,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SyncEngine.writeConfig(cfg)
             refreshLinkServerMenu()
         } else {
-            startLinkServer(port: cfg.serverPort, persistToggleOnFailure: false)
+            startLinkServer(port: cfg.serverPort, bindAddress: cfg.serverBindAddress, persistToggleOnFailure: false)
         }
     }
 
@@ -378,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             SyncEngine.writeConfig(c)
             if self?.linkServer?.isRunning == true {
                 self?.linkServer?.stop()
-                self?.startLinkServer(port: newPort, persistToggleOnFailure: false)
+                self?.startLinkServer(port: newPort, bindAddress: c.serverBindAddress, persistToggleOnFailure: false)
             }
             self?.refreshLinkServerMenu()
         }
@@ -387,13 +387,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func startLinkServer(port: Int, persistToggleOnFailure: Bool) {
+    private func startLinkServer(port: Int, bindAddress: String?, persistToggleOnFailure: Bool) {
         let server = LinkServer()
         server.onStateChange = { [weak self] in
             DispatchQueue.main.async { self?.refreshLinkServerMenu() }
         }
         self.linkServer = server
-        server.start(port: port) { [weak self] result in
+        server.start(port: port, bindAddress: bindAddress) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
@@ -425,6 +425,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .portInUse(let p):
             alert.messageText = "Port \(p) is already in use"
             alert.informativeText = "Pick a different port via \u{201C}Change Port\u{2026}\u{201D}."
+        case .invalidBindAddress(let address):
+            alert.messageText = "Invalid Link Server bind address"
+            alert.informativeText = "serverBindAddress \u{201C}\(address)\u{201D} in ~/.zensync/config.json is not an IP address. Use e.g. 127.0.0.1, or remove it to listen on all interfaces."
         case .unknown(let underlying):
             alert.messageText = "Could not start Link Server"
             alert.informativeText = underlying.localizedDescription
@@ -442,8 +445,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard linkServerStatusItem != nil else { return }
         let cfg = SyncEngine.readConfig()
         if linkServer?.isRunning == true, let port = linkServer?.currentPort {
-            let ip = LinkServer.lanIPv4() ?? "127.0.0.1"
-            linkServerStatusItem.title = "http://\(ip):\(port)"
+            let ip = linkServer?.bindAddress ?? LinkServer.lanIPv4() ?? "127.0.0.1"
+            let host = ip.contains(":") ? "[\(ip)]" : ip
+            linkServerStatusItem.title = "http://\(host):\(port)"
             linkServerEnableItem.title = "Disable Link Server"
             linkServerEnableItem.state = .on
         } else {

@@ -57,6 +57,10 @@ On first launch, ZenSync asks whether this Mac is your **primary** (push local p
 
 Since the app is unsigned, macOS may block it on first launch. Right-click the app → Open, then click Open in the dialog.
 
+## Link Server
+
+**Link Server → Enable Link Server** serves your pinned and essential tabs as a phone-friendly page over HTTP (default port 7878, all network interfaces). To keep it local to the Mac — for example behind a reverse proxy such as Tailscale Serve that adds HTTPS — set `"serverBindAddress": "127.0.0.1"` in `~/.zensync/config.json` and restart ZenSync.
+
 ## How It Works
 
 ZenSync uses `rsync` to copy your Zen profile to and from `~/Library/Mobile Documents/com~apple~CloudDocs/ZenSync/`. iCloud Drive handles the cloud transport. No third-party services, no accounts, no dependencies beyond what's already on your Mac.

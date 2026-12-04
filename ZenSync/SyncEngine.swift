@@ -6,19 +6,24 @@ struct SyncConfig: Codable {
     var currentVersionId: String?
     var serverEnabled: Bool
     var serverPort: Int
+    /// Optional address for the Link Server to bind, e.g. "127.0.0.1" to keep it local-only
+    /// (behind a reverse proxy such as Tailscale Serve). nil = all interfaces (default).
+    var serverBindAddress: String?
     
     enum CodingKeys: String, CodingKey {
         case firstRunDone
         case currentVersionId
         case serverEnabled
         case serverPort
+        case serverBindAddress
     }
     
-    init(firstRunDone: Bool, currentVersionId: String? = nil, serverEnabled: Bool = false, serverPort: Int = 7878) {
+    init(firstRunDone: Bool, currentVersionId: String? = nil, serverEnabled: Bool = false, serverPort: Int = 7878, serverBindAddress: String? = nil) {
         self.firstRunDone = firstRunDone
         self.currentVersionId = currentVersionId
         self.serverEnabled = serverEnabled
         self.serverPort = serverPort
+        self.serverBindAddress = serverBindAddress
     }
     
     init(from decoder: Decoder) throws {
@@ -27,6 +32,7 @@ struct SyncConfig: Codable {
         self.currentVersionId = try container.decodeIfPresent(String.self, forKey: .currentVersionId)
         self.serverEnabled = try container.decodeIfPresent(Bool.self, forKey: .serverEnabled) ?? false
         self.serverPort = try container.decodeIfPresent(Int.self, forKey: .serverPort) ?? 7878
+        self.serverBindAddress = try container.decodeIfPresent(String.self, forKey: .serverBindAddress)
     }
 }
 
